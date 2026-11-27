@@ -195,7 +195,7 @@ class Sharder:
         worker_config: WorkerConfig,
         *,
         rotation_offset: int = 0,
-    ) -> Sequence[int]:
+    ) -> Sequence[Sequence[int]]:
         # We split the total number of samples into the number of global workers across all ranks.
         # Note that the global number of workers intentionally stays the same if you
         # divide the number of ranks by N, and multiply the number of workers per rank by N.
@@ -264,8 +264,6 @@ class Sharder:
         assert len(local_worker_sample_split_offsets) == lanes_per_rank + 1, (
             "If this fails, there's a bug in the code above."
         )
-
-        return local_worker_sample_split_offsets
 
     @staticmethod
     def _clean_offsets(offsets: Sequence[int]) -> Sequence[int]:
@@ -345,7 +343,7 @@ class Sharder:
         else:
             start_samples = 0
 
-        local_worker_sample_split_offsets = cls.split_samples_to_workers(
+        local_workers_sample_split_offsets = cls.split_samples_to_workers(
             start_samples,
             end_samples,
             worker_config,
@@ -354,10 +352,8 @@ class Sharder:
 
         if max_samples_per_sequence == 1:
             return tuple(
-                range(int(start), int(end) + 1)
-                for start, end in zip(
-                    local_worker_sample_split_offsets[:-1], local_worker_sample_split_offsets[1:]
-                )
+                range(int(worker_offsets[0]), int(worker_offsets[-1]) + 1)
+                for worker_offsets in local_workers_sample_split_offsets
             )
 
         shard_cumsums = np.cumsum([0] + [shard.count for shard in shards])
@@ -365,9 +361,10 @@ class Sharder:
         return tuple(
             # Filter out any empty shards for this worker
             cls._clean_offsets(offsets)
+            for worker_offsets in local_workers_sample_split_offsets
             for offsets in cls._split_shards(
                 shard_cumsums,
-                local_worker_sample_split_offsets,
+                worker_offsets,
                 max_samples_per_sequence=max_samples_per_sequence,
             )
         )
@@ -400,7 +397,7 @@ class Sharder:
         """
         start_samples, end_samples = cls._compute_subset(total_samples, subset)
 
-        local_worker_sample_split_offsets = cls.split_samples_to_workers(
+        local_workers_sample_split_offsets = cls.split_samples_to_workers(
             start_samples,
             end_samples,
             worker_config,
@@ -409,18 +406,17 @@ class Sharder:
 
         if max_samples_per_sequence == 1:
             return tuple(
-                range(int(start), int(end) + 1)
-                for start, end in zip(
-                    local_worker_sample_split_offsets[:-1], local_worker_sample_split_offsets[1:]
-                )
+                range(int(worker_offsets[0]), int(worker_offsets[-1]) + 1)
+                for worker_offsets in local_workers_sample_split_offsets
             )
 
         # Split the shards
         return tuple(
             # Filter out any empty shards for this worker
             cls._clean_offsets(offsets)
+            for worker_offsets in local_workers_sample_split_offsets
             for offsets in cls._split_slices(
-                local_worker_sample_split_offsets,
+                worker_offsets,
                 max_samples_per_sequence=max_samples_per_sequence,
             )
         )
